@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Gigantic World: Burn Update</title>
+    <style>
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body { margin: 0; padding: 0; overflow: hidden; background: #000; font-family: 'Arial', sans-serif; touch-action: none; }
+        canvas { display: block; }
+        .screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 100; color: white; text-align: center; }
+        #start-screen { background: rgba(0,0,0,0.9); }
+        #death-screen { background: rgba(150,0,0,0.8); display: none; }
+        .btn { padding: 15px 30px; margin: 10px; font-size: 18px; border: 2px solid white; background: #222; color: white; border-radius: 10px; width: 250px; }
+        #start-game-btn { background: #28a745; display: none; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div id="start-screen" class="screen">
+        <h1>GIGANTIC WORLD: BURN UPDATE</h1>
+        <p>Elige tu arma:</p>
+        <button class="btn" onclick="setWeapon('sniper')">Sniper (One Shot)</button>
+        <button class="btn" onclick="setWeapon('minigun')">Minigun (Rápida)</button>
+        <button class="btn" onclick="setWeapon('lanzallamas')" style="color:orange;">🔥 LANZALLAMAS 🔥</button>
+        <button id="start-game-btn" class="btn" onclick="startGame()">¡EMPEZAR!</button>
+    </div>
+
+    <div id="death-screen" class="screen">
+        <h1>¡HAS CAÍDO!</h1>
+        <p id="final-kills"></p>
+        <button class="btn" onclick="location.reload()">REINTENTAR</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        let state = "START"; 
+        let weapon = "";
+        let kills = 0;
+        let frames = 0;
+        let spawnRate = 2000;
+
+        const world = { width: 3000, height: 3000 };
+        const camera = { x: 0, y: 0 };
+
+        let player = { x: 1500, y: 1500, w: 40, h: 40, hp: 100, speed: 6 };
+        let enemies = [];
+        let bullets = [];
+        let enemyBullets = [];
+        
+        let moveJoy = { x: 100, y: 0, active: false, curX: 100, curY: 0, dirX: 0, dirY: 0 };
+        let aimJoy = { x: 0, y: 0, active: false, curX: 0, curY: 0, dirX: 0, dirY: 0 };
+
+        function init() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            moveJoy.y = canvas.height - 100;
+            aimJoy.x = canvas.width - 100;
+            aimJoy.y = canvas.height - 100;
+            aimJoy.curX = aimJoy.x; aimJoy.curY = aimJoy.y;
+            moveJoy.curX = moveJoy.x; moveJoy.curY = moveJoy.y;
+        }
+        window.addEventListener('resize', init);
+        init();
+
+        canvas.addEventListener('touchstart', (e) => {
+            for(let t of e.changedTouches) {
+                if(t.clientX < canvas.width/2) { moveJoy.active = true; moveJoy.curX = t.clientX; moveJoy.curY = t.clientY; }
+                else { aimJoy.active = true; aimJoy.curX = t.clientX; aimJoy.curY = t.clientY; }
+            }
+        });
+
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            for(let t of e.changedTouches) {
+                if(t.clientX < canvas.width/2 && moveJoy.active) {
+                    let dx = t.clientX - moveJoy.x, dy = t.clientY - moveJoy.y, d = Math.sqrt(dx*dx+dy*dy);
+                    moveJoy.dirX = dx/d; moveJoy.dirY = dy/d;
+                    moveJoy.curX = moveJoy.x + (d > 50 ? moveJoy.dirX * 50 : dx);
+                    moveJoy.curY = moveJoy.y + (d > 50 ? moveJoy.dirY * 50 : dy);
+                } else if(t.clientX >= canvas.width/2 && aimJoy.active) {
+                    let dx = t.clientX - aimJoy.x, dy = t.clientY - aimJoy.y, d = Math.sqrt(dx*dx+dy*dy);
+                    aimJoy.dirX = dx/d; aimJoy.dirY = dy/d;
+                    aimJoy.curX = aimJoy.x + (d > 50 ? aimJoy.dirX * 50 : dx);
+                    aimJoy.curY = aimJoy.y + (d > 50 ? aimJoy.dirY * 50 : dy);
+                }
+            }
+        }, {passive: false});
+
+        canvas.addEventListener('touchend', (e) => {
+            for(let t of e.changedTouches) {
+                if(t.clientX < canvas.width/2) { moveJoy.active = false; moveJoy.dirX = 0; moveJoy.dirY = 0; moveJoy.curX = moveJoy.x; moveJoy.curY = moveJoy.y; }
+                else { aimJoy.active = false; aimJoy.dirX = 0; aimJoy.dirY = 0; aimJoy.curX = aimJoy.x; aimJoy.curY = aimJoy.y; }
+            }
+        });
+
+        function setWeapon(w) { weapon = w; document.getElementById('start-game-btn').style.display = 'block'; }
+        function startGame() { document.getElementById('start-screen').style.display = 'none'; state = "PLAYING"; loop(); setInterval(spawnSystem, spawnRate); }
+
+        function spawnSystem() {
+            if(state !== "PLAYING") return;
+            let rx = player.x + (Math.random() - 0.5) * 1200;
+            let ry = player.y + (Math.random() - 0.5) * 1200;
+            enemies.push({ x: rx, y: ry, hp: 50, type: 'normal', burnTicks: 0 });
+            
+            if(kills > 0 && kills % 20 === 0 && !enemies.some(e => e.type === 'boss20')) {
+                enemies.push({ x: player.x + 400, y: player.y, hp: 200, type: 'boss20', w:80, h:80, burnTicks: 0 });
+            }
+            if(kills > 0 && kills % 50 === 0 && !enemies.some(e => e.type === 'megaBoss')) {
+                enemies.push({ x: player.x - 500, y: player.y, hp: 400, type: 'megaBoss', w:120, h:120, burnTicks: 0 });
+            }
+        }
+
+        function shoot() {
+            if(!aimJoy.active) return;
+            if(weapon === 'lanzallamas') {
+                for(let i=0; i<3; i++) {
+                    let spread = (Math.random() - 0.5) * 0.6;
+                    bullets.push({ 
+                        x: player.x + 20, y: player.y + 20, 
+                        vx: (aimJoy.dirX + spread) * 7, vy: (aimJoy.dirY + spread) * 7, 
+                        dmg: 8, type: 'flame', life: 18 
+                    });
+                }
+            } else {
+                let dmg = (weapon === 'sniper') ? 100 : 15;
+                bullets.push({ x: player.x + 20, y: player.y + 20, vx: aimJoy.dirX * 16, vy: aimJoy.dirY * 16, dmg: dmg, type: 'normal', life: 100 });
+            }
+        }
+
+        function loop() {
+            if(state !== "PLAYING") return;
+            frames++;
+            if(frames % (weapon === 'minigun' ? 7 : (weapon === 'lanzallamas' ? 3 : 25)) === 0) shoot();
+
+            if(moveJoy.active) {
+                player.x = Math.max(0, Math.min(world.width, player.x + moveJoy.dirX * player.speed));
+                player.y = Math.max(0, Math.min(world.height, player.y + moveJoy.dirY * player.speed));
+            }
+
+            camera.x = player.x - canvas.width / 2;
+            camera.y = player.y - canvas.height / 2;
+
+            ctx.fillStyle = "#111"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // Grid
+            ctx.strokeStyle = "#222"; ctx.lineWidth = 2;
+            for(let i=0; i<world.width; i+=100) {
+                ctx.beginPath(); ctx.moveTo(i - camera.x, 0 - camera.y); ctx.lineTo(i - camera.x, world.height - camera.y); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(0 - camera.x, i - camera.y); ctx.lineTo(world.width - camera.x, i - camera.y); ctx.stroke();
+            }
+
+            // Balas y Quemaduras
+            bullets.forEach((b, i) => {
+                b.x += b.vx; b.y += b.vy; b.life--;
+                if(b.type === 'flame') {
+                    ctx.fillStyle = `rgba(255, ${150 + Math.random()*105}, 0, ${b.life/18})`;
+                    ctx.fillRect(b.x - camera.x, b.y - camera.y, 18, 18);
+                } else {
+                    ctx.fillStyle = "cyan"; ctx.beginPath(); ctx.arc(b.x-camera.x, b.y-camera.y, 6, 0, Math.PI*2); ctx.fill();
+                }
+
+                enemies.forEach((en, ei) => {
+                    let ew = en.w || 40, eh = en.h || 40;
+                    if(b.x > en.x && b.x < en.x+ew && b.y > en.y && b.y < en.y+eh) {
+                        en.hp -= b.dmg;
+                        if(b.type === 'flame') en.burnTicks = 120; // Se quema por 2 segundos
+                        if(b.type !== 'flame') bullets.splice(i, 1);
+                        if(en.hp <= 0) { enemies.splice(ei, 1); kills++; }
+                    }
+                });
+                if(b.life <= 0) bullets.splice(i, 1);
+            });
+
+            // Enemigos
+            enemies.forEach((en, i) => {
+                let dx = player.x - en.x, dy = player.y - en.y, dist = Math.sqrt(dx*dx+dy*dy);
+                
+                // IA: Si está quemado, huye. Si no, persigue.
+                let speedMult = 2.5;
+                if(en.burnTicks > 0) {
+                    en.x -= (dx/dist) * 1.5; en.y -= (dy/dist) * 1.5; // Huida
+                    en.hp -= 0.3; // Daño constante por fuego
+                    en.burnTicks--;
+                    ctx.fillStyle = "orange"; // Color de quemado
+                } else {
+                    en.x += (dx/dist) * speedMult; en.y += (dy/dist) * speedMult;
+                    ctx.fillStyle = (en.type === 'boss20') ? 'purple' : (en.type === 'megaBoss' ? '#600' : 'red');
+                }
+
+                let ew = en.w || 40, eh = en.h || 40;
+                ctx.fillRect(en.x - camera.x, en.y - camera.y, ew, eh);
+
+                // Ataques de Jefes (Igual que antes)
+                if(en.type === 'boss20' && frames % 90 === 0) {
+                    for(let j=0; j<8; j++) {
+                        let a = (Math.PI*2/8)*j;
+                        enemyBullets.push({x:en.x+40, y:en.y+40, vx:Math.cos(a)*5, vy:Math.sin(a)*5});
+                    }
+                }
+                if(en.hp <= 0) { enemies.splice(i, 1); kills++; }
+            });
+
+            // Balas Enemigas y Jugador (Visual)
+            ctx.fillStyle = "yellow"; ctx.fillRect(player.x - camera.x, player.y - camera.y, 40, 40);
+            ctx.fillStyle = "magenta";
+            enemyBullets.forEach((eb, i) => {
+                eb.x += eb.vx; eb.y += eb.vy;
+                ctx.fillRect(eb.x - camera.x, eb.y - camera.y, 10, 10);
+                if(eb.x > player.x && eb.x < player.x+40 && eb.y > player.y && eb.y < player.y+40) {
+                    player.hp -= 5; enemyBullets.splice(i, 1);
+                }
+            });
+
+            // Joysticks y HUD
+            ctx.globalAlpha = 0.4; ctx.fillStyle = "white";
+            ctx.beginPath(); ctx.arc(moveJoy.x, moveJoy.y, 50, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(aimJoy.x, aimJoy.y, 50, 0, Math.PI*2); ctx.fill();
+            ctx.globalAlpha = 1.0;
+            ctx.fillText("HP: " + Math.floor(player.hp), 30, 50);
+            ctx.fillText("KILLS: " + kills, 30, 85);
+
+            if(player.hp <= 0) { state = "DEAD"; document.getElementById('death-screen').style.display='flex'; document.getElementById('final-kills').innerText="Total: " + kills; }
+            requestAnimationFrame(loop);
+        }
+    </script>
+</body>
+</html>
